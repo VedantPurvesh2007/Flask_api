@@ -1,0 +1,47 @@
+from flask import jsonify, request
+import sys
+from pathlib import Path
+
+# Allow Flask to find your DB connector file
+sys.path.insert(0, str(Path(__file__).parent.parent))
+import Db_TMS_Connect
+
+def register_routes(app):
+    @app.route('/sync-customer', methods=['POST'])
+    def sync_customer():
+        data = request.get_json()
+        auth_id = data.get('auth_id')
+        email = data.get('email')
+        name = data.get('name')
+
+        Db = Db_TMS_Connect.connect_to_database()
+        Cursor = Db.cursor(dictionary=True)
+
+        try:
+            # ✅ Insert or update customer
+            Cursor.execute("""
+                INSERT INTO customer (auth_id, name, email)
+                VALUES (%s, %s, %s)
+                ON DUPLICATE KEY UPDATE name=%s, email=%s
+            """, (auth_id, name, email, name, email))
+            Db.commit()
+
+            # ✅ Fetch customer_id (used later in bookings/cart)
+            Cursor.execute("SELECT customer_id FROM customer WHERE auth_id = %s", (auth_id,))
+            customer = Cursor.fetchone()
+
+            # ✅ Send confirmation back
+            return jsonify({
+                "message": "Customer synced successfully!",
+                "customer_id": customer["customer_id"],
+                "email": email,
+                "name": name
+            })
+
+        except Exception as e:
+            Db.rollback()
+            return jsonify({"error": str(e)}), 500
+
+        finally:
+            Cursor.close()
+            Db.close()
